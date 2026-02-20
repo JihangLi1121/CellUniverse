@@ -168,81 +168,87 @@ void Lineage::optimize(int frameIndex)
     }
 
     Frame &frame = frames[frameIndex];
-    std::string algorithm = "hill"; // Set default algorithm
     size_t totalIterations = frame.length() * config.simulation.iterations_per_cell;
     std::cout << "Total iterations: " << totalIterations << std::endl;
 
-    double tolerance = 0.5;
-    bool minimaReached = false;
-   // Cost curCost = 0;
- //   Cost newCost = 0;
     Cost costDiff = 0;
     double residSum = 0;
     double residCount = 0;
     double ovrResidual = 0;
 
+    // ============================================================
+    // Phase 1: Perturbation-only optimization
+    // Settle all existing cells into their best positions first.
+    // ============================================================
+    std::cout << "[Phase 1] Perturbation optimization for frame " << frameIndex
+              << " (" << frame.cells.size() << " cells, " << totalIterations << " iterations)" << std::endl;
+
     for (size_t i = 0; i < totalIterations; ++i) {
-        if(costDiff<0){
+        if (costDiff < 0) {
             residSum += costDiff;
             residCount++;
         }
         if (i % 100 == 0) {
-            ovrResidual = residSum/residCount;
-            if (residCount>0){
-            std::cout << "Frame " << frameIndex << ", iteration " << i << " Difference of Residuals " << ovrResidual << std::endl;
-            }else{
-               std::cout << "Frame " << frameIndex << ", iteration " << i << " -- No synthezised images selected" << std::endl; 
+            ovrResidual = residSum / residCount;
+            if (residCount > 0) {
+                std::cout << "Frame " << frameIndex << ", iteration " << i
+                          << " Difference of Residuals " << ovrResidual << std::endl;
+            } else {
+                std::cout << "Frame " << frameIndex << ", iteration " << i
+                          << " -- No synthezised images selected" << std::endl;
             }
             residSum = 0;
             residCount = 0;
         }
-        if (algorithm == "simulated annealing") {
-            // Simulated annealing logic
+
+        auto result = frame.perturb();
+        costDiff = result.first;
+        std::function<void(bool)> accept = result.second;
+        accept(costDiff < 0);
+    }
+
+    // ============================================================
+    // Phase 2: Post-optimization split detection
+    // Try splitting each original cell exactly once. Accept only if
+    // cost improves by more than split_cost. After each accepted
+    // split, run extra perturbation iterations so daughters settle.
+    // ============================================================
+    std::vector<std::string> cellNames;
+    for (const auto &cell : frame.cells) {
+        cellNames.push_back(cell.getCellParams().name);
+    }
+
+    std::cout << "[Phase 2] Split detection for frame " << frameIndex
+              << " (" << cellNames.size() << " cells)" << std::endl;
+
+    for (const auto &name : cellNames) {
+        // Find current index of this cell by name
+        size_t idx = SIZE_MAX;
+        for (size_t j = 0; j < frame.cells.size(); ++j) {
+            if (frame.cells[j].getCellParams().name == name) {
+                idx = j;
+                break;
+            }
         }
-        else if (algorithm == "gradient descent")
-        {
-            //            std::cout << "Current iteration: " << i + 1 << std::endl;
-            //            if (minimaReached) {
-            //                continue;
-            //            }
-            //            curCost = frame.calculateCost(frame.getSynthImageStack());
-            //            newCost = frame.gradientDescent();
-            //
-            //            if ((curCost - newCost) < tolerance) {
-            //                minimaReached = true;
-            //            }
-            // Gradient descent logic
-        }
-        else
-        {
-            std::vector<std::string> options = {"split", "perturbation"};
-            std::vector<double> probabilities = {config.prob.split, config.prob.perturbation};
+        if (idx == SIZE_MAX) continue;
 
-            std::random_device rd;
-            std::mt19937 gen(rd());
-            std::discrete_distribution<> dist(probabilities.begin(), probabilities.end());
+        auto result = frame.trySplitCell(idx);
+        costDiff = result.first;
+        std::function<void(bool)> accept = result.second;
 
-            int chosenIndex = dist(gen);
-            std::string chosenOption = options[chosenIndex];
+        if (costDiff < -config.prob.split_cost) {
+            accept(true);
+            std::cout << "[Split Accepted] " << name << " split in frame "
+                      << frameIndex << " (diff=" << costDiff << ")" << std::endl;
 
-            CostCallbackPair result;
-            if (chosenOption == "perturbation")
-            {
-                result = frame.perturb();
+            // Run extra perturbation iterations so daughters can settle
+            size_t postSplitIters = 2 * config.simulation.iterations_per_cell;
+            for (size_t j = 0; j < postSplitIters; ++j) {
+                auto presult = frame.perturb();
+                presult.second(presult.first < 0);
             }
-            else if (chosenOption == "split")
-            {
-                result = frame.split();
-            }
-            else
-            {
-                throw std::invalid_argument("Invalid option");
-            }
-            costDiff = result.first;
-            std::function<void(bool)> accept = result.second;
-
-            accept(costDiff < 0);
-            // Hill climbing logic
+        } else {
+            accept(false);
         }
     }
 }
@@ -285,31 +291,50 @@ void Lineage::saveImages(int frameIndex)
     std::cout << "Done" << std::endl;
 }
 
-// void Lineage::saveCells(int frameIndex)
-//{
-//     std::vector<CellParams> all_cells;
-//
-//     // Concatenating cell data from each frame
-//     for (int i = 0; i <= frameIndex && i < frames.size(); ++i) {
-//         auto frame_cells = frames[i].get_cells_as_params();
-//         all_cells.insert(all_cells.end(), frame_cells.begin(), frame_cells.end());
-//     }
-//
-//     // Sorting cells by frame and then by cell ID
-//     std::sort(all_cells.begin(), all_cells.end(), [](const CellParams& a, const CellParams& b) {
-//         return a.file < b.file || (a.file == b.file && a.name < b.name);
-//     });
-//
-//     // Writing to CSV
-//     std::ofstream file(outputPath + "cells.csv");
-//     if (file.is_open()) {
-//         // Assuming you want to write the file and name fields
-//         file << "file,name\n";
-//         for (const auto& cell : all_cells) {
-//             file << cell.file << "," << cell.name << "\n";
-//         }
-//     }
-// }
+void Lineage::saveCells(int frameIndex)
+{
+    std::string cellsPath = outputPath + "/cells.csv";
+    bool fileExists = std::filesystem::exists(cellsPath);
+
+    // Append mode: each frame adds its rows as it finishes optimizing
+    std::ofstream file(cellsPath, std::ios::app);
+    if (!file.is_open()) {
+        std::cerr << "Error: Could not open " << cellsPath << " for writing" << std::endl;
+        return;
+    }
+
+    // Write header only for the first frame
+    if (!fileExists || frameIndex == 0) {
+        // Truncate if frame 0 (fresh run)
+        if (frameIndex == 0) {
+            file.close();
+            file.open(cellsPath, std::ios::trunc);
+        }
+        file << "file,name,x,y,z,majorRadius,minorRadius,theta_x,theta_y,theta_z" << std::endl;
+    }
+
+    Frame &frame = frames[frameIndex];
+    std::string imageName = frame.getImageName();
+
+    for (const auto &cell : frame.cells) {
+        SpheroidParams params = cell.getCellParams();
+        cell.printCellInfo();
+        file << imageName << ","
+             << params.name << ","
+             << params.x << ","
+             << params.y << ","
+             << params.z << ","
+             << params.majorRadius << ","
+             << params.minorRadius << ","
+             << params.theta_x << ","
+             << params.theta_y << ","
+             << params.theta_z
+             << std::endl;
+    }
+
+    std::cout << "Saved " << frame.cells.size() << " cells for frame " << frameIndex
+              << " to " << cellsPath << std::endl;
+}
 
 void Lineage::copyCellsForward(int to)
 {

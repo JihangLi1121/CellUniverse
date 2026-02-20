@@ -29,7 +29,7 @@ Frame::Frame(const std::vector<cv::Mat> &realFrame, const SimulationConfig &simu
     // Calculate z_slices
     for (int i = 0; i < simulationConfig.z_slices; ++i)
     {
-        double zValue = simulationConfig.z_scaling * (i - simulationConfig.z_slices / 2);
+        double zValue = i;
         z_slices.push_back(zValue);
     }
     // TODO: Fix padding
@@ -169,7 +169,7 @@ std::vector<cv::Mat> Frame::generateOutputFrame()
         // Draw outlines for each cell
         for (const auto &cell : cells)
         {
-            cell.drawOutline(outputFrame, 0, z); // Assuming drawOutline takes a cv::Scalar for color
+            cell.drawOutline(outputFrame, 1.0, z); // Assuming drawOutline takes a cv::Scalar for color
         }
 
         // Convert to 8-bit image if necessary
@@ -271,24 +271,22 @@ CostCallbackPair Frame::split()
     std::random_device rd;
     std::mt19937 gen(rd());
     std::uniform_int_distribution<> distrib(0, cells.size() - 1);
-
-    // Randomly pick an index for a cell
     size_t index = distrib(gen);
+    return trySplitCell(index);
+}
 
-    // Store old cell
+CostCallbackPair Frame::trySplitCell(size_t index)
+{
+    if (index >= cells.size()) {
+        return {0.0, [](bool accept) {}};
+    }
+
     Spheroid oldCell = cells[index];
 
-    // Emilio + Atif: here is where you want to call a function that creates the bounding 3D rectangle, calls OpenCV PCA,
-    // and returns the 3 Eigenvalues + 3rd Eigenvector. Call it "CellPCA". Once that's working, we'll decide what to do
-    // with the returned values in terms of deciding (randomly) whether it's worth even attempting a split. If we don't
-    // attempt a split, we'll return (I think) the same value as below under if(!valid).
-
-    // Replace the cell at that index with new cells
     Spheroid child1;
     Spheroid child2;
     bool valid;
-    //     std::tie(child1, child2, valid) = oldCell.getSplitCells();
-    std::tie(child1, child2, valid) = oldCell.getSplitCells(_realFrame);
+    std::tie(child1, child2, valid) = oldCell.getSplitCells(_realFrame, simulationConfig.z_scaling);
     if (!valid)
     {
         return {0.0, [](bool accept) {}};
@@ -298,24 +296,93 @@ CostCallbackPair Frame::split()
     cells.push_back(child1);
     cells.push_back(child2);
 
-    bool areCellsValid = oldCell.checkIfCellsValid(cells);
-    if (!areCellsValid)
-    {
+    // Check daughters against existing cells only (not each other).
+    // Daughters split from a single parent so they naturally overlap each
+    // other initially. The cost function and burn-in handle separation.
+    size_t d1Idx = cells.size() - 2;
+    size_t d2Idx = cells.size() - 1;
+    bool overlapWithExisting = false;
+    for (size_t i = 0; i < d1Idx; ++i) {
+        for (size_t di : {d1Idx, d2Idx}) {
+            cv::Point3f diff = cells[i].get_center() - cells[di].get_center();
+            float dist = std::sqrt(diff.x * diff.x + diff.y * diff.y + diff.z * diff.z);
+            auto pi = cells[i].getCellParams();
+            auto pd = cells[di].getCellParams();
+            if (dist < (pi.majorRadius + pd.majorRadius) * 0.95f &&
+                dist < (pi.minorRadius + pd.minorRadius) * 0.95f) {
+                overlapWithExisting = true;
+                break;
+            }
+        }
+        if (overlapWithExisting) break;
+    }
+    if (overlapWithExisting) {
         cells.pop_back();
         cells.pop_back();
         cells.insert(cells.begin() + index, oldCell);
         return {0.0, [](bool accept) {}};
     }
 
-    auto newSynthFrame = generateSynthFrame();
-    double newCost = calculateCost(newSynthFrame);
+    // --- Post-split burn-in: optimize daughters before cost comparison ---
+    auto bestSynthFrame = generateSynthFrame();
+    double bestCost = calculateCost(bestSynthFrame);
     double oldCost = calculateCost(_synthFrame);
 
-    CallBackFunc callback = [this, newSynthFrame, oldCell, index](bool accept)
+    auto savedSynthFrame = _synthFrame;
+    _synthFrame = bestSynthFrame;
+
+    const int BURN_IN_ITERATIONS = 100;
+    int accepted = 0;
+    for (int iter = 0; iter < BURN_IN_ITERATIONS; ++iter) {
+        size_t dIdx = (iter % 2 == 0) ? d1Idx : d2Idx;
+
+        Spheroid saved = cells[dIdx];
+        cells[dIdx] = cells[dIdx].getPerturbedCell();
+
+        // Check perturbed daughter against non-daughter cells only.
+        // Daughter-daughter overlap is allowed — cost function handles it.
+        bool burnInValid = true;
+        for (size_t i = 0; i < d1Idx; ++i) {
+            cv::Point3f diff = cells[i].get_center() - cells[dIdx].get_center();
+            float dist = std::sqrt(diff.x * diff.x + diff.y * diff.y + diff.z * diff.z);
+            auto pi = cells[i].getCellParams();
+            auto pd = cells[dIdx].getCellParams();
+            if (dist < (pi.majorRadius + pd.majorRadius) * 0.95f &&
+                dist < (pi.minorRadius + pd.minorRadius) * 0.95f) {
+                burnInValid = false;
+                break;
+            }
+        }
+        if (!burnInValid) {
+            cells[dIdx] = saved;
+            continue;
+        }
+
+        auto trialFrame = generateSynthFrameFast(saved, cells[dIdx]);
+        double trialCost = calculateCost(trialFrame);
+
+        if (trialCost < bestCost) {
+            bestSynthFrame = trialFrame;
+            bestCost = trialCost;
+            _synthFrame = trialFrame;
+            accepted++;
+        } else {
+            cells[dIdx] = saved;
+        }
+    }
+
+    _synthFrame = savedSynthFrame;
+
+    std::cout << "[Split Burn-in] " << oldCell.getCellParams().name
+              << " burn_in_accepted=" << accepted << "/" << BURN_IN_ITERATIONS
+              << " oldCost=" << oldCost << " newCost=" << bestCost
+              << " diff=" << (bestCost - oldCost) << std::endl;
+
+    CallBackFunc callback = [this, bestSynthFrame, oldCell, index](bool accept)
     {
         if (accept)
         {
-            this->_synthFrame = newSynthFrame;
+            this->_synthFrame = bestSynthFrame;
         }
         else
         {
@@ -325,7 +392,7 @@ CostCallbackPair Frame::split()
         }
     };
 
-    return {newCost - oldCost, callback};
+    return {bestCost - oldCost, callback};
 }
 
 Cost Frame::costOfPerturb(const std::string &perturbParam, float perturbVal, size_t index, const Cell &oldCell)

@@ -25,10 +25,22 @@ cell:
     prob: 0.2
     mu: 0
     sigma: 4
+  thetaX:
+    prob: 0.3
+    mu: 0
+    sigma: 0.1
+  thetaY:
+    prob: 0.3
+    mu: 0
+    sigma: 0.1
+  thetaZ:
+    prob: 0.3
+    mu: 0
+    sigma: 0.1
   minMajorRadius: 15
   maxMajorRadius: 60
-  minMinorRadius: 15
-  maxMinorRadius: 60
+  minMinorRadius: 8
+  maxMinorRadius: 30
 
 # Simulation settings
 simulation:
@@ -41,8 +53,9 @@ simulation:
 
 # Probability of changes
 prob:
-  perturbation: 0.99
-  split: 0.01
+  perturbation: 0.97
+  split: 0.03
+  split_cost: 0.5
 #  combine: 0.1
 #  camera_shift: 0.0
 

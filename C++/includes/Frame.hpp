@@ -35,8 +35,10 @@ public:
     size_t length() const;
     CostCallbackPair perturb();
     CostCallbackPair split();
+    CostCallbackPair trySplitCell(size_t cellIndex);
     Cost gradientDescent();
     std::vector<cv::Mat> getSynthFrame();
+    std::string getImageName() const { return imageName; }
     std::vector<Spheroid> cells;
 
 private:

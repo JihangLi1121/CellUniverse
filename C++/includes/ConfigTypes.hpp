@@ -46,7 +46,8 @@ class ProbabilityConfig {
 public:
     float perturbation;
     float split;
-    ProbabilityConfig() : perturbation(0.0f), split(0.0f) {
+    float split_cost;
+    ProbabilityConfig() : perturbation(0.0f), split(0.0f), split_cost(0.0f) {
     }
 
     void explodeConfig(const YAML::Node& node) {
@@ -56,11 +57,15 @@ public:
         if (node["split"]) {
             split = node["split"].as<float>();
         }
+        if (node["split_cost"]) {
+            split_cost = node["split_cost"].as<float>();
+        }
     }
     void printConfig() {
         std::cout << "Probability Config\n";
         std::cout << "perturbation: " << perturbation << std::endl;
         std::cout << "split: " << split << std::endl;
+        std::cout << "split_cost: " << split_cost << std::endl;
     }
 };
 
@@ -135,6 +140,9 @@ public:
     PerturbParams z{};
     PerturbParams majorRadius{};
     PerturbParams minorRadius{};
+    PerturbParams thetaX{};
+    PerturbParams thetaY{};
+    PerturbParams thetaZ{};
     double minMajorRadius{};
     double maxMajorRadius{};
     double minMinorRadius{};
@@ -148,7 +156,10 @@ public:
         z.explodeParams(node["z"]);
         majorRadius.explodeParams(node["majorRadius"]);
         minorRadius.explodeParams(node["minorRadius"]);
-        
+        thetaX.explodeParams(node["thetaX"]);
+        thetaY.explodeParams(node["thetaY"]);
+        thetaZ.explodeParams(node["thetaZ"]);
+
         minMajorRadius = node["minMajorRadius"].as<double>();
         maxMajorRadius = node["maxMajorRadius"].as<double>();
         minMinorRadius = node["minMinorRadius"].as<double>();

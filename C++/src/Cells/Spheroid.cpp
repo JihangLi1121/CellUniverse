@@ -11,191 +11,68 @@ static double _get_magnitude(std::vector<double> vec){
     return std::sqrt((vec[0]*vec[0])+(vec[1]*vec[1])+(vec[2]*vec[2]));
 }
 
-bool Spheroid::_is_spheroid (int x, int y, int z, float a, float b, float c){
-    // builds matrix; returns true if matrix coordinates should be considered in the spheroid
-    // if (((x*x)/(a*a) + (y*y)/(b*b) + (z*z)/(c*c) < 1.1) && ((x*x)/(a*a) + (y*y)/(b*b) + (z*z)/(c*c) > 0.9))
-    if (((x*x)/(a*a) + (y*y)/(b*b) + (z*z)/(c*c) < 1.1))
-        return true;
-    return false;
+// ---- INVERSE ROTATION ----
+// Transforms a world-space displacement vector back into the spheroid's 
+// local (upright) coordinate frame. Since the forward rotation is 
+// R_total = Rz * Ry * Rx, the inverse is R_total^T = Rx^T * Ry^T * Rz^T.
+// We undo z first, then y, then x.
+void Spheroid::inverseRotatePoint(double dx, double dy, double dz,
+                                   double &lx, double &ly, double &lz) const 
+{
+    // Undo rotation around z (apply Rz^T)
+    double cos_z = std::cos(_theta_z);
+    double sin_z = std::sin(_theta_z);
+    double tx =  cos_z * dx + sin_z * dy;
+    double ty = -sin_z * dx + cos_z * dy;
+    double tz = dz;
+
+    // Undo rotation around y (apply Ry^T)
+    double cos_y = std::cos(_theta_y);
+    double sin_y = std::sin(_theta_y);
+    double ux =  cos_y * tx + (-sin_y) * tz;
+    double uy = ty;
+    double uz =  sin_y * tx + cos_y * tz;
+
+    // Undo rotation around x (apply Rx^T)
+    double cos_x = std::cos(_theta_x);
+    double sin_x = std::sin(_theta_x);
+    lx = ux;
+    ly =  cos_x * uy + sin_x * uz;
+    lz = -sin_x * uy + cos_x * uz;
 }
 
-std::vector<int> Spheroid::_rotate_point(int x, int y, int z, double theta_x, double theta_y, double theta_z, size_t n){
-
-    // will return std::vector<int> of rotated points
-    std::vector<std::vector<double>> Rx = {{1, 0, 0},
-                                            {0, std::cos(theta_x), -std::sin(theta_x)},
-                                            {0, std::sin(theta_x), std::cos(theta_x)}};
-
-    std::vector<std::vector<double>> Ry = {{std::cos(theta_y), 0, std::sin(theta_y)}, 
-                                            {0, 1, 0},
-                                            {-std::sin(theta_y), 0, std::cos(theta_y)}};
-
-    std::vector<std::vector<double>> Rz = {{std::cos(theta_z), -std::sin(theta_z), 0},
-                                            {std::sin(theta_z), std::cos(theta_z), 0},
-                                            {0, 0, 1}};
-
-    
-    // std::cout << "OG x : " << x << std::endl;
-    // std::cout << "OG y : " << y << std::endl;
-    // std::cout << "OG z : " << z << std::endl;
-
-    // std::cout << "theta_x : " << theta_x << std::endl;
-    // std::cout << "cos(theta_x) : " << std::cos(theta_x) << std::endl;
-
-    // Rotate around x
-    double new_x = (double)x;
-    double new_y = (double)y * std::cos(theta_x) + (double)z * std::sin(theta_x);
-    double new_z = (double)z * std::cos(theta_x) - (double)y * std::sin(theta_x);
-
-    // std::cout << "x after x : " << new_x << std::endl;
-    // std::cout << "y after x : " << new_y << std::endl;
-    // std::cout << "z after x : " << new_z << std::endl;
-
-    // Rotate around y
-    new_x = new_x * std::cos(theta_y) - new_z * std::sin(theta_y);
-    new_y = new_y;
-    new_z = new_x * std::sin(theta_y) + new_z * std::cos(theta_y);
-
-    // std::cout << "x after y : " << new_x << std::endl;
-    // std::cout << "y after y : " << new_y << std::endl;
-    // std::cout << "z after y : " << new_z << std::endl;
-
-    // Rotate around z
-    new_x = new_x * std::cos(theta_z) + new_y * std::sin(theta_z);
-    new_y = new_y * std::cos(theta_z) - new_x * std::sin(theta_z);;
-    new_z = new_z;
-
-    // std::cout << "x after z : " << new_x << std::endl;
-    // std::cout << "y after z : " << new_y << std::endl;
-    // std::cout << "z after z : " << new_z << std::endl;
-
-    std::vector<int> new_point;
-    if ((new_x < 0) || (new_x >= n) || (new_y < 0) || (new_y >= n) || (new_z < 0) || (new_z >= n)){
-        new_point = {-1, -1, -1}; // point rotated off matrix
-        // std::cout << "Off the matrix!" << std::endl;
-        // std::cout << "N : " << n << std::endl;
-    }
-    else {
-        new_point = {(int)std::floor(new_x), (int)std::floor(new_y), (int)std::floor(new_z)};
-        // std::cout << "On the matrix!" << std::endl;
-        // std::cout << "x after z : " << new_x << std::endl;
-        // std::cout << "y after z : " << new_y << std::endl;
-        // std::cout << "z after z : " << new_z << std::endl;
-    }    
-    
-    
-    return new_point;
-
-}
-
-std::vector<std::vector<std::vector<int>>> Spheroid::_rotate_matrix(std::vector<std::vector<std::vector<int>>> matrix){
-    // new dimensions derived from angles of x, y, and z
-    // Angles about axes: theta_x, theta_y, theta_z
-    float x = this->_major_radius; // assuming x and y
-    float y = this->_major_radius; // vectors are majors (oblate)
-    float z = this->_minor_radius;
-
-    float theta_x = std::atan(z/y) ; // x fixed
-    float theta_y = std::atan(z/x); // y fixed
-    float theta_z = std::atan(y/x); // z fixed
-
-
-    // int matrix_size = std::ceil(_major_radius * 2);
-    std::vector<std::vector<std::vector<int>>> rotated_matrix((int)matrix.size()*2, std::vector<std::vector<int>>((int)matrix.size()*2, std::vector<int>((int)matrix.size()*2, 0)));
-    
-    // offset values to make up for (0, 0, 0) indexing
-    
-
-    int offset = rotated_matrix.size()/2;
-    // rotate each point on matrix onto rotated_matrix by all three angles
-    for (size_t i = 0; i < matrix.size(); ++i){
-        for (size_t j = 0; j < matrix.size(); ++j){
-            for (size_t k = 0; k < matrix.size(); ++k){
-                // treat point (i, j, k) like a vector being rotated about center
-                std::vector<int> new_point = _rotate_point(i+offset, j+offset, k+offset, theta_x, theta_y, theta_z, matrix.size());
-                // if ((new_point[0]+offset>=0) && (new_point[0]+offset<rotated_matrix.size()) && (new_point[1]+offset>=0) && (new_point[1]+offset<rotated_matrix.size()) && (new_point[2]+offset>=0) && (new_point[2]+offset<rotated_matrix.size()))
-                //     rotated_matrix[new_point[0]+offset][new_point[1]+offset][new_point[2]+offset] = matrix[i][j][k];
-                if ((new_point[0]-offset>=0) && (new_point[0]-offset<rotated_matrix.size()) && (new_point[1]-offset>=0) && (new_point[1]-offset<rotated_matrix.size()) && (new_point[2]-offset>=0) && (new_point[2]-offset<rotated_matrix.size()))
-                    rotated_matrix[new_point[0]-offset][new_point[1]-offset][new_point[2]-offset] = matrix[i][j][k];
-                // else 
-                    // std::cout << "not here" << std::endl;
-            }
-        }
-    }
-    
-    return rotated_matrix;
-}
-
+// ---- SIMPLIFIED CONSTRUCTOR ----
+// No voxel matrix construction needed — drawing is done analytically.
 Spheroid::Spheroid(const SpheroidParams &init_props) 
 : _name(init_props.name), _position{init_props.x, init_props.y, init_props.z},
-          _major_radius(init_props.majorRadius), _minor_radius(init_props.majorRadius), _rotation(0), dormant(false)
+          _major_radius(init_props.majorRadius), _minor_radius(init_props.minorRadius),  // BUG FIX: was majorRadius
+          _rotation(0), 
+          _theta_x(init_props.theta_x), _theta_y(init_props.theta_y), _theta_z(init_props.theta_z),
+          dormant(false)
 {
-    // std::cout << "NAME : " << _name << std::endl;
-    // std::cout << "XPOS : " << _position.x << std::endl;
-    // std::cout << "YPOS : " << _position.y << std::endl;
-    // std::cout << "ZPOS : " << _position.z << std::endl;
-    // std::cout << "Major : " << _major_radius << std::endl;
-    // std::cout << "Minor : " << _minor_radius << std::endl;
-    // std::cout << "Init Props Major : " << init_props.majorRadius << std::endl;
-    // std::cout << "Init Props Minor : " << init_props.minorRadius << std::endl;
-    this->a = this->_major_radius; // major-radius could also be average of both vector magnitudess
-    this->b = this->a; // _get_magnitude(_y_vec); // process directly
+    _major_radius = std::fmax(_major_radius, cellConfig.minMajorRadius);
+    _major_radius = std::fmin(_major_radius, cellConfig.maxMajorRadius);
+    _minor_radius = std::fmax(_minor_radius, cellConfig.minMinorRadius);
+    _minor_radius = std::fmin(_minor_radius, cellConfig.maxMinorRadius);
+
+    if (_minor_radius > _major_radius) {
+        _minor_radius = _major_radius;
+    }
+
+    this->a = this->_major_radius;
+    this->b = this->a; // oblate: a == b
     this->c = this->_minor_radius;
 
-    // use radii to build formula for 
-    
-    // assuming oblate
-
-    // initialize matrix 
-    std::vector<float> xyz = {std::ceil(2 * a), std::ceil(2 * b), std::ceil(2 * c)};
-
-    int matrix_size = *std::max_element(xyz.begin(), xyz.end()) + 10 ; // 10 pixel padding
-    // std::cout << "matrix_size : " << matrix_size << std::endl; 
-    // std::cout << "_major_radius : " << _major_radius << std::endl; 
-    // std::cout << "_minor_radius : " << _minor_radius << std::endl; 
-
-    std::vector<std::vector<std::vector<int>>> matrix(matrix_size, std::vector<std::vector<int>>(matrix_size, std::vector<int>(matrix_size, 0)));
-    for (int i=0; i < matrix_size; ++i){
-        for (int j=0; j < matrix_size; ++j){
-            for (int k=0; k < matrix_size; ++k){
-                if (_is_spheroid(i-a, j-b, k-c, a, b, c)){
-                    matrix[i][j][k] = 1;
-                    // std::cout << "(" << i << ", " << j << ", " << j << ")" << std::endl;
-                }
-                // std::cout << matrix[i][j][k];
-            }
-            // std::cout << std::endl;
-        }
+    if (a <= 0 || b <= 0 || c <= 0) {
+        throw std::invalid_argument("Spheroid radii must be positive");
     }
-    this->matrix = matrix;
 
-// print rotated matrix
-    // this->rotated_matrix = _rotate_matrix(matrix);
-    // for (int i=0; i < rotated_matrix.size(); ++i){
-    //     for (int j=0; j < rotated_matrix.size(); ++j){
-    //         for (int k=0; k < rotated_matrix.size(); ++k){
-    //             std::cout << rotated_matrix[i][j][k];
-    //         }
-    //         std::cout << std::endl;
-    //     }
-    // }
-    // int xSize = std::ceil(2 * a);
-    // int ySize = std::ceil(2 * b);
-    // int zSize = std::ceil(2 * c);
-    // std::vector<std::vector<std::vector<int>>> matrix(xSize, std::vector<std::vector<int>>(ySize, std::vector<int>(zSize, 0)));
-    // for (int i=0; i < xSize; ++i){
-    //     for (int j=0; j < ySize; ++j){
-    //         for (int k=0; k < zSize; ++k){
-    //             if (_is_spheroid(i-a, j-b, k-c, a, b, c)){
-    //                 matrix[i][j][k] = 1;
-    //             }
-    //             std::cout << matrix[i][j][k];
-    //         }
-    //         std::cout << std::endl;
-    //     }
-    // }
-
-    // std::cout << std::endl;
+    // No matrix construction needed — draw() uses analytic inverse rotation
+    // // DEBUG: Print to verify values — remove after confirming correctness
+    // std::cout << "[Spheroid INIT] " << _name 
+    //         << " a=" << a << " b=" << b << " c=" << c
+    //         << " theta=(" << _theta_x << ", " << _theta_y << ", " << _theta_z << ")"
+    //         << std::endl;
 }
 
 float Spheroid::major_magnitude(){
@@ -211,120 +88,124 @@ cv::Point3f Spheroid::get_center() const {
 }
 
 void Spheroid::print() const {
-    for (int i=0; i < this->matrix.size(); ++i){
-        for (int j=0; j < this->matrix.size(); ++j){
-            for (int k=0; k < this->matrix.size(); ++k){
-                std::cout << matrix[i][j][k];
-            }
-            std::cout << std::endl;
-        }
-    }
-}
-
-bool Spheroid::paintPixelUpright(int i, int j, int k) const {
-    if ((k >= matrix[0][0].size()) || (j >= matrix[0].size()) || (i >= matrix.size()))
-        return false;
-    return (matrix[i][j][k] == 1);
-}
-
-bool Spheroid::paintPixelRotated(int i, int j, int k) const {
-    if ((k >= rotated_matrix[0][0].size()) || (j >= rotated_matrix[0].size()) || (i >= rotated_matrix.size()))
-        return false;
-    return (rotated_matrix[i][j][k] == 1);
+    std::cout << "Spheroid: " << _name 
+              << " pos=(" << _position.x << ", " << _position.y << ", " << _position.z << ")"
+              << " a=" << a << " b=" << b << " c=" << c
+              << " theta=(" << _theta_x << ", " << _theta_y << ", " << _theta_z << ")"
+              << std::endl;
 }
 
 int Spheroid::get_matrix_size(){
-    return matrix.size();
+    // Return approximate diameter for backward compatibility
+    return (int)std::ceil(2 * std::max({a, b, c}));
 }
-
-// bool is_ellipse(double x, double y, double z, std::vector<std::vector<double>> R){
-//     if (((x*x)/(a*a) + (y*y)/(b*b) + (z*z)/(c*c) < 1.1) && ((x*x)/(a*a) + (y*y)/(b*b) + (z*z)/(c*c) > 0.9))
-//         return true;
-//     return false;
-// }
 
 std::vector<double> Spheroid::getShapeAt(double z) const
 {
     // need to find axes and radii using z value
-    std::vector<double> vec = {_major_radius, _minor_radius, paramClass.x, paramClass.y};
+    std::vector<double> vec = {_major_radius, _minor_radius, _position.x, _position.y};
     return vec;
 }
 
+// ---- ROTATION-AWARE draw() ----
+// Instead of checking a voxel matrix, we analytically test each pixel
+// against the rotated spheroid by inverse-transforming back to local coords.
 void Spheroid::draw(cv::Mat &image, SimulationConfig simulationConfig, cv::Mat *cellMap, float z) const{
     if (dormant)
     {
         return;
     }
 
-    std::vector<double> currentShape = getShapeAt(z); // major, minor, x, and y
+    // TEMPORARY DEBUG — remove after testing
+    // std::cout << "[DRAW] " << _name 
+    //         << " a=" << a << " b=" << b << " c=" << c
+    //         << " theta_y=" << _theta_y 
+    //         << " z=" << z << " pos_z=" << _position.z << std::endl;
 
-    if ((currentShape[0] <= 0) || (currentShape[1] <= 0))
-    {
-        std::cout << "cell not found" << std::endl; // this keeps on executing (draws when commented out)
-        return; // cell doesn't exist or unseen by algorithm
-    }
+    // Conservative bounding box: the max reach in any direction after rotation
+    float maxR = std::max({(float)a, (float)b, (float)c});
 
-    if ((currentShape[2] < 0) || (currentShape[3] < 0) || (currentShape[2] >= 517) || (currentShape[3] >= 422))
-    {
-        std::cout << "cell not in frame" << std::endl; // this doesn't execute
-        return; // x and y values not on the piture
-    }
+    // Quick check: does this z-slice potentially intersect?
+    if (std::abs(z - _position.z) > maxR) return;
 
+    int minX = std::max(0, (int)std::floor(_position.x - maxR));
+    int maxX = std::min(image.cols - 1, (int)std::ceil(_position.x + maxR));
+    int minY = std::max(0, (int)std::floor(_position.y - maxR));
+    int maxY = std::min(image.rows - 1, (int)std::ceil(_position.y + maxR));
 
-    // int matrix_offset = get_matrix_size() / 2;
-    // ((i-_position.x >= 0) && (j-_position.y >= 0))
-    bool printed = false;
-    for (int i=0; (i < image.cols); ++i){
-        for (int j=0; (j < image.rows); ++j){
-            if (paintPixelUpright(i-_position.x, j-_position.y, z-_position.z)){
-                // std::cout << "should paint : " << "(" << j+ypos << ", " << i+xpos << ", " << z << ")" << std::endl;
-                // image.at<cv::Vec3b>(i+x_offset, j+y_offset) = cv::Vec3b(255, 255, 255);
-                image.at<float>(j, i) = simulationConfig.cell_color; 
-                // if (!printed){
-                //     std::cout << "Painting Cell at z level " << z << "..." << std::endl;
-                //     printed = true;
-                // }
+    for (int i = minX; i <= maxX; ++i) {
+        for (int j = minY; j <= maxY; ++j) {
+            // Displacement from spheroid center in world space
+            double dx = (double)i - _position.x;
+            double dy = (double)j - _position.y;
+            double dz = (double)z - _position.z;
+
+            // Transform to local (upright) coordinate frame
+            double lx, ly, lz;
+            inverseRotatePoint(dx, dy, dz, lx, ly, lz);
+
+            // Check against upright spheroid equation: x²/a² + y²/b² + z²/c² <= 1
+            double val = (lx * lx) / (a * a) 
+                       + (ly * ly) / (b * b) 
+                       + (lz * lz) / (c * c);
+
+            if (val <= 1.0) {
+                image.at<float>(j, i) = simulationConfig.cell_color;
             }
         }
     }
-    
 }
 
+// ---- ROTATION-AWARE drawOutline() ----
+// Scans pixels and marks those near the spheroid surface.
 void Spheroid::drawOutline(cv::Mat &image, float color, float z) const {
-    int x_offset = get_center().x;
-    int y_offset = get_center().y;
-    int z_offset = get_center().z;
+    if (dormant) return;
 
-    cv::Vec3b color_vec(255, 255, 255); // White color
-    // int matrix_offset = get_matrix_size() / 2;
-    
-    // for (int i=0; (i+x_offset < image.size().width); ++i){
-    //     for (int j=0; (j+y_offset < image.size().height); ++j){
-    //         if (paintPixelUpright(i-x_offset, j-y_offset, z - z_offset)){
-    //             // image.at<cv::Vec3b>(i + x_offset, j + y_offset) = cv::Vec3b(0, 0, 0);
-    //             // image.at<float>(i + x_offset, j + y_offset) = 0;
-    //             // cv::Vec3b* pixel = this->tiff_slices[k+z_offset].ptr<cv::Vec3b>(j+y_offset) + i+x_offset;
-    //             // *pixel = cv::Vec3b(color);
-    //         }
-    //         image.at<cv::Vec3b>(i + x_offset, j + y_offset) = color_vec;
-    //     }
-    // }
-    // for (int i=0; (i < 517); ++i){
-    //     for (int j=0; (j < 422); ++j){
-    //         image.at<cv::Vec3b>(i, j) = color_vec; // simulationConfig.cell_color;
-    //     }
-    // }
+    float maxR = std::max({(float)a, (float)b, (float)c});
+    if (std::abs(z - _position.z) > maxR) return;
+
+    int minX = std::max(0, (int)std::floor(_position.x - maxR));
+    int maxX = std::min(image.cols - 1, (int)std::ceil(_position.x + maxR));
+    int minY = std::max(0, (int)std::floor(_position.y - maxR));
+    int maxY = std::min(image.rows - 1, (int)std::ceil(_position.y + maxR));
+
+    for (int i = minX; i <= maxX; ++i) {
+        for (int j = minY; j <= maxY; ++j) {
+            double dx = (double)i - _position.x;
+            double dy = (double)j - _position.y;
+            double dz = (double)z - _position.z;
+
+            double lx, ly, lz;
+            inverseRotatePoint(dx, dy, dz, lx, ly, lz);
+
+            double val = (lx * lx) / (a * a) 
+                       + (ly * ly) / (b * b) 
+                       + (lz * lz) / (c * c);
+
+            // Outline: only draw pixels near the surface
+            if (val >= 0.95 && val <= 1.05) {
+                if (image.channels() == 1) {
+                    image.at<float>(j, i) = color;
+                } else if (image.channels() == 3) {
+                    // BGR float image (from cvtColor of CV_32F grayscale)
+                    image.at<cv::Vec3f>(j, i) = cv::Vec3f(0, color, 0);
+                }
+            }
+        }
+    }
 }
 
 [[nodiscard]] Spheroid Spheroid::getPerturbedCell() const {
     SpheroidParams spheroidParams(
         _name,
-        // FIXME: we should choose only ONE of these, uniformly at random, to perturb in each iteration.
         _position.x + cellConfig.x.getPerturbOffset(),
         _position.y + cellConfig.y.getPerturbOffset(),
         _position.z + cellConfig.z.getPerturbOffset(),
         _major_radius + cellConfig.majorRadius.getPerturbOffset(),
-        _minor_radius + cellConfig.minorRadius.getPerturbOffset());
+        _minor_radius + cellConfig.minorRadius.getPerturbOffset(),
+        _theta_x + cellConfig.thetaX.getPerturbOffset(),
+        _theta_y + cellConfig.thetaY.getPerturbOffset(),
+        _theta_z + cellConfig.thetaZ.getPerturbOffset());
     return Spheroid(spheroidParams);
 }
 
@@ -334,6 +215,9 @@ Spheroid Spheroid::getParameterizedCell(std::unordered_map<std::string, float> p
     float zOffset = params["z"];
     float majorRadiusOffset = params["majorRadius"];
     float minorRadiusOffset = params["minorRadius"];
+    float thetaXOffset = params["thetaX"];
+    float thetaYOffset = params["thetaY"];
+    float thetaZOffset = params["thetaZ"];
 
     if (params.empty())
     {
@@ -342,6 +226,9 @@ Spheroid Spheroid::getParameterizedCell(std::unordered_map<std::string, float> p
         zOffset = Spheroid::cellConfig.z.getPerturbOffset();
         majorRadiusOffset = Spheroid::cellConfig.majorRadius.getPerturbOffset();
         minorRadiusOffset = Spheroid::cellConfig.minorRadius.getPerturbOffset();
+        thetaXOffset = Spheroid::cellConfig.thetaX.getPerturbOffset();
+        thetaYOffset = Spheroid::cellConfig.thetaY.getPerturbOffset();
+        thetaZOffset = Spheroid::cellConfig.thetaZ.getPerturbOffset();
     }
 
     float newMajorRadius = fmin(fmax(Spheroid::cellConfig.minMajorRadius, _major_radius + majorRadiusOffset), Spheroid::cellConfig.maxMajorRadius);
@@ -352,78 +239,236 @@ Spheroid Spheroid::getParameterizedCell(std::unordered_map<std::string, float> p
         _position.y + yOffset,
         _position.z + zOffset,
         newMajorRadius,
-        newMinorRadius);
+        newMinorRadius,
+        _theta_x + thetaXOffset,
+        _theta_y + thetaYOffset,
+        _theta_z + thetaZOffset);
     return Spheroid(spheroidParams);
 }
 
-std::tuple<Spheroid, Spheroid, bool> Spheroid::getSplitCells(const std::vector<cv::Mat> &image) const {
-    // remove calback function
-    // make z scale same as x and y scale
-    // 16 z slices per x-y
-    // interpolate (make up) z slices convert 400x400x30 to 400x400x400
-    // using brightness values interpolate
-    // Step 1: Get the bounding box using calculateCorners
-    // Step 1: Get the bounding box using calculateCorners
-    // print out eigenvectors for just x,y,z directions
-    // for the z vector, we can scale it instead of relying on interpolation
+std::tuple<Spheroid, Spheroid, bool> Spheroid::getSplitCells(const std::vector<cv::Mat> &image, float z_scaling) const {
+    // Step 1: Get the bounding box
     auto [min_corner, max_corner] = calculateCorners();
 
-    int minX = std::max(0, static_cast<int>(min_corner[0]));
-    int maxX = std::min(static_cast<int>(image[0].cols), static_cast<int>(max_corner[0]));
-    int minY = std::max(0, static_cast<int>(min_corner[1]));
-    int maxY = std::min(static_cast<int>(image[0].rows), static_cast<int>(max_corner[1]));
-    int minZ = std::max(0, static_cast<int>(min_corner[2]));
-    int maxZ = std::min(static_cast<int>(image.size()), static_cast<int>(max_corner[2]));
+    int minX = std::max(0, static_cast<int>(std::floor(min_corner[0])));
+    int maxX = std::min(static_cast<int>(image[0].cols) - 1, static_cast<int>(std::ceil(max_corner[0])));
+    int minY = std::max(0, static_cast<int>(std::floor(min_corner[1])));
+    int maxY = std::min(static_cast<int>(image[0].rows) - 1, static_cast<int>(std::ceil(max_corner[1])));
+    int minZ = std::max(0, static_cast<int>(std::floor(min_corner[2])));
+    int maxZ = std::min(static_cast<int>(image.size()) - 1, static_cast<int>(std::ceil(max_corner[2])));
 
-    // Step 2: Construct 3D points for PCA
-    std::vector<cv::Point3f> points;
+    // Step 2: Collect bright pixels from the REAL IMAGE near this cell.
+    // Previously we used the spheroid boundary (geometric shape), but for
+    // oblate spheroids (a == b) PCA of a symmetric shape gives a random
+    // axis — useless for finding the split direction.
+    // Instead, PCA on real-image bright pixels finds where the actual cell
+    // mass is. If the cell has split, there are two clusters of bright
+    // pixels and PCA finds the axis between them.
+
+    // First pass: compute mean brightness inside the spheroid boundary
+    double brightnessSum = 0;
+    int brightnessCount = 0;
     for (int z = minZ; z <= maxZ; ++z) {
         for (int y = minY; y <= maxY; ++y) {
             for (int x = minX; x <= maxX; ++x) {
-                points.emplace_back(x, y, z);
-                
+                double dx = (double)x - _position.x;
+                double dy = (double)y - _position.y;
+                double dz = (double)z - _position.z;
+                double lx, ly, lz;
+                inverseRotatePoint(dx, dy, dz, lx, ly, lz);
+                double val = (lx * lx) / (a * a) + (ly * ly) / (b * b) + (lz * lz) / (c * c);
+                if (val <= 1.0) {
+                    brightnessSum += image[z].at<float>(y, x);
+                    brightnessCount++;
+                }
             }
         }
     }
-    if (!points.empty()) {
-        // Perform PCA to get eigenvalues
-        std::vector<std::pair<float, cv::Vec3f>> eigenvalues = performPCA(points);
+    float meanBrightness = (brightnessCount > 0) ? (float)(brightnessSum / brightnessCount) : 0.4f;
 
-        // Print the top 3 eigenvalues
-        std::cout << "Eigenvalues with most variance:" << std::endl;
-        for (size_t i = 0; i < eigenvalues.size(); ++i) {
-            std::cout << "Eigenvalue " << i + 1 << ": " << eigenvalues[i].first << " " << eigenvalues[i].second << std::endl;
+    // Second pass: collect bright pixels within an expanded boundary (1.5x radius).
+    // The expansion captures daughter blobs that may extend beyond the parent's boundary.
+    // Only pixels brighter than the mean are included (cell tissue, not background).
+    // Store raw image-space coordinates for centroid-based daughter placement.
+    std::vector<cv::Point3f> rawPoints;
+    for (int z = minZ; z <= maxZ; ++z) {
+        for (int y = minY; y <= maxY; ++y) {
+            for (int x = minX; x <= maxX; ++x) {
+                float pixel = image[z].at<float>(y, x);
+                if (pixel <= meanBrightness) continue;
+
+                double dx = (double)x - _position.x;
+                double dy = (double)y - _position.y;
+                double dz = (double)z - _position.z;
+                double lx, ly, lz;
+                inverseRotatePoint(dx, dy, dz, lx, ly, lz);
+
+                // Expanded boundary: val <= 2.25 means ~1.5x the radius
+                double val = (lx * lx) / (a * a) + (ly * ly) / (b * b) + (lz * lz) / (c * c);
+                if (val <= 2.25) {
+                    rawPoints.emplace_back(
+                        static_cast<float>(x),
+                        static_cast<float>(y),
+                        static_cast<float>(z));
+                }
+            }
         }
-    } else {
-        std::cout << "No points found for PCA." << std::endl;
     }
 
-    double theta = ((double)rand() / RAND_MAX) * 2 * M_PI;
-    double phi = ((double)rand() / RAND_MAX) * M_PI;
+    // Step 3: Run PCA with per-axis stddev normalization.
+    // Normalize each axis to unit standard deviation before PCA so that
+    // the axis with the largest absolute spread doesn't dominate. For
+    // oblate spheroids, bright pixels cluster near (center_x, center_y)
+    // in each z-slice but span many z-slices, making z-variance dominate.
+    // Per-axis normalization equalizes the axes so PCA detects bimodal
+    // structure (two blobs = split) regardless of direction.
+    cv::Point3f split_axis;
 
-    cv::Point3f split_axis(
-        sin(phi) * cos(theta),
-        sin(phi) * sin(theta),
-        cos(phi));
+    if (rawPoints.size() >= 3) {
+        // Build centered data matrix
+        int n = static_cast<int>(rawPoints.size());
+        cv::Mat data(n, 3, CV_32F);
+        for (int i = 0; i < n; ++i) {
+            data.at<float>(i, 0) = rawPoints[i].x - _position.x;
+            data.at<float>(i, 1) = rawPoints[i].y - _position.y;
+            data.at<float>(i, 2) = rawPoints[i].z - _position.z;
+        }
 
-    cv::Point3f offset = split_axis * (_major_radius / 2.0);
-    cv::Point3f new_position1 = _position + offset;
-    cv::Point3f new_position2 = _position - offset;
+        // Compute per-axis standard deviation (data is already zero-centered)
+        float sx = 0, sy = 0, sz = 0;
+        for (int i = 0; i < n; ++i) {
+            float vx = data.at<float>(i, 0);
+            float vy = data.at<float>(i, 1);
+            float vz = data.at<float>(i, 2);
+            sx += vx * vx;
+            sy += vy * vy;
+            sz += vz * vz;
+        }
+        sx = std::sqrt(sx / n);
+        sy = std::sqrt(sy / n);
+        sz = std::sqrt(sz / n);
 
-    double halfMajorRadius = _major_radius / 2.0;
-    double halfMinorRadius = _minor_radius / 2.0;
+        // Normalize each axis to unit variance
+        if (sx > 1e-6f) for (int i = 0; i < n; ++i) data.at<float>(i, 0) /= sx;
+        if (sy > 1e-6f) for (int i = 0; i < n; ++i) data.at<float>(i, 1) /= sy;
+        if (sz > 1e-6f) for (int i = 0; i < n; ++i) data.at<float>(i, 2) /= sz;
 
-    Spheroid cell1(SpheroidParams(_name + "0", new_position1.x, new_position1.y, new_position1.z, halfMajorRadius, halfMinorRadius));
-    Spheroid cell2(SpheroidParams(_name + "1", new_position2.x, new_position2.y, new_position2.z, halfMajorRadius, halfMinorRadius));
+        cv::PCA pca(data, cv::Mat(), cv::PCA::DATA_AS_ROW);
+
+        float lambda1 = pca.eigenvalues.at<float>(0);
+        float lambda2 = pca.eigenvalues.at<float>(1);
+        float lambda3 = pca.eigenvalues.at<float>(2);
+
+        // First eigenvector (max variance direction) in normalized space
+        cv::Point3f ev_norm(
+            pca.eigenvectors.at<float>(0, 0),
+            pca.eigenvectors.at<float>(0, 1),
+            pca.eigenvectors.at<float>(0, 2));
+
+        // Transform back to image space: multiply by per-axis stddev
+        cv::Point3f ev_image(
+            ev_norm.x * sx,
+            ev_norm.y * sy,
+            ev_norm.z * sz);
+
+        // Normalize to unit vector
+        float norm = std::sqrt(ev_image.x * ev_image.x +
+                               ev_image.y * ev_image.y +
+                               ev_image.z * ev_image.z);
+        if (norm > 1e-6f) {
+            split_axis = ev_image * (1.0f / norm);
+        } else {
+            double theta = ((double)rand() / RAND_MAX) * 2 * M_PI;
+            double phi = ((double)rand() / RAND_MAX) * M_PI;
+            split_axis = cv::Point3f(sin(phi) * cos(theta), sin(phi) * sin(theta), cos(phi));
+        }
+
+        float elongationRatio = (lambda2 > 1e-6f) ? (lambda1 / lambda2) : 1.0f;
+        std::cout << "[PCA Split] " << _name
+                  << " elongation_ratio=" << elongationRatio
+                  << " split_axis=(" << split_axis.x << ", " << split_axis.y << ", " << split_axis.z << ")"
+                  << " eigenvalues=(" << lambda1 << ", " << lambda2 << ", " << lambda3 << ")"
+                  << " num_bright_pixels=" << rawPoints.size()
+                  << " stddev=(" << sx << ", " << sy << ", " << sz << ")"
+                  << std::endl;
+    } else {
+        std::cout << "[PCA Split] " << _name
+                  << " only " << rawPoints.size() << " bright pixels found. Using random split axis."
+                  << std::endl;
+        double theta = ((double)rand() / RAND_MAX) * 2 * M_PI;
+        double phi = ((double)rand() / RAND_MAX) * M_PI;
+        split_axis = cv::Point3f(sin(phi) * cos(theta), sin(phi) * sin(theta), cos(phi));
+    }
+
+    // Step 4: Centroid-based daughter placement.
+    // Project each bright pixel onto the split axis through the cell center.
+    // Split into positive/negative groups and compute 3D centroids.
+    // This places daughters where the real bright pixel clusters are,
+    // instead of at a fixed offset that may not match the data.
+    double volumeScale = std::cbrt(0.5);
+    double daughterMajorRadius = _major_radius * volumeScale;
+    double daughterMinorRadius = _minor_radius * volumeScale;
+
+    cv::Point3f centroid1(0, 0, 0), centroid2(0, 0, 0);
+    int count1 = 0, count2 = 0;
+
+    for (const auto &pt : rawPoints) {
+        float dx = pt.x - _position.x;
+        float dy = pt.y - _position.y;
+        float dz = pt.z - _position.z;
+        float projection = dx * split_axis.x + dy * split_axis.y + dz * split_axis.z;
+
+        if (projection >= 0) {
+            centroid1 += cv::Point3f(pt.x, pt.y, pt.z);
+            count1++;
+        } else {
+            centroid2 += cv::Point3f(pt.x, pt.y, pt.z);
+            count2++;
+        }
+    }
+
+    cv::Point3f new_position1, new_position2;
+
+    if (count1 > 0 && count2 > 0) {
+        // Use actual centroid positions — this is where the bright pixel
+        // clusters really are. Daughters may initially overlap each other,
+        // which is expected since they split from a single parent. The
+        // overlap check in trySplitCell skips the daughter-daughter pair
+        // and burn-in handles separation.
+        centroid1 *= (1.0f / count1);
+        centroid2 *= (1.0f / count2);
+        new_position1 = centroid1;
+        new_position2 = centroid2;
+
+        float sep = std::sqrt(
+            (new_position1.x - new_position2.x) * (new_position1.x - new_position2.x) +
+            (new_position1.y - new_position2.y) * (new_position1.y - new_position2.y) +
+            (new_position1.z - new_position2.z) * (new_position1.z - new_position2.z));
+
+        std::cout << "[Split Placement] centroid-based:"
+                  << " c1=(" << new_position1.x << "," << new_position1.y << "," << new_position1.z << ")"
+                  << " c2=(" << new_position2.x << "," << new_position2.y << "," << new_position2.z << ")"
+                  << " sep=" << sep << std::endl;
+    } else {
+        // All pixels on one side — fall back to small offset along split axis
+        float offset = static_cast<float>(daughterMajorRadius * 0.5);
+        new_position1 = _position + split_axis * offset;
+        new_position2 = _position - split_axis * offset;
+        std::cout << "[Split Placement] one-sided (" << count1 << "/" << count2
+                  << "), using fixed offset=" << offset << std::endl;
+    }
+
+    // Inherit parent rotation angles
+    Spheroid cell1(SpheroidParams(
+        _name + "0", new_position1.x, new_position1.y, new_position1.z,
+        daughterMajorRadius, daughterMinorRadius, _theta_x, _theta_y, _theta_z));
+    Spheroid cell2(SpheroidParams(
+        _name + "1", new_position2.x, new_position2.y, new_position2.z,
+        daughterMajorRadius, daughterMinorRadius, _theta_x, _theta_y, _theta_z));
 
     bool constraints = cell1.checkConstraints() && cell2.checkConstraints();
-
-    // Cell cell1Base = static_cast<Cell>(cell1);
-    // Cell cell2Base = static_cast<Cell>(cell2);//convert Sphere to Cell
-
     return std::make_tuple(Spheroid(cell1), Spheroid(cell2), constraints);
 }
-// std::tuple<Sphere, Sphere, bool> Sphere::getSplitCells() const;
 
 std::vector<std::pair<float, cv::Vec3f>> Spheroid::performPCA(const std::vector<cv::Point3f> &points) const {
     if (points.empty())
@@ -462,25 +507,26 @@ std::vector<std::pair<float, cv::Vec3f>> Spheroid::performPCA(const std::vector<
 
     return eigenPairs;
 }
-//std::vector<float> performPCA(const std::vector<cv::Point3f> &points) const;
 
 bool Spheroid::checkConstraints() const {
-    SpheroidConfig config;
-    return (config.minMajorRadius <= _major_radius) && (_major_radius <= config.maxMajorRadius) && (config.minMinorRadius <= _minor_radius) && (_minor_radius <= config.maxMinorRadius);
+    return (cellConfig.minMajorRadius <= _major_radius) && (_major_radius <= cellConfig.maxMajorRadius) && (cellConfig.minMinorRadius <= _minor_radius) && (_minor_radius <= cellConfig.maxMinorRadius);
 }
 
-CellParams Spheroid::getCellParams() const {
-    return SpheroidParams(_name, _position.x, _position.y, _position.z, _major_radius, _minor_radius);
+SpheroidParams Spheroid::getCellParams() const {
+    return SpheroidParams(_name, _position.x, _position.y, _position.z, _major_radius, _minor_radius, _theta_x, _theta_y, _theta_z);
 }
 
 [[nodiscard]] std::pair<std::vector<float>, std::vector<float>> Spheroid::calculateCorners() const {
-    std::vector<float> min_corner = {static_cast<float>(_position.x) - static_cast<float>(_major_radius),
-                                     static_cast<float>(_position.y) - static_cast<float>(_major_radius),
-                                     static_cast<float>(_position.z) - static_cast<float>(_major_radius)};
+    // Use max radius as conservative bound for rotated spheroid
+    float maxR = std::max({(float)a, (float)b, (float)c});
 
-    std::vector<float> max_corner = {static_cast<float>(_position.x) + static_cast<float>(_major_radius),
-                                     static_cast<float>(_position.y) + static_cast<float>(_major_radius),
-                                     static_cast<float>(_position.z) + static_cast<float>(_major_radius)};
+    std::vector<float> min_corner = {static_cast<float>(_position.x) - maxR,
+                                     static_cast<float>(_position.y) - maxR,
+                                     static_cast<float>(_position.z) - maxR};
+
+    std::vector<float> max_corner = {static_cast<float>(_position.x) + maxR,
+                                     static_cast<float>(_position.y) + maxR,
+                                     static_cast<float>(_position.z) + maxR};
 
     return std::make_pair(min_corner, max_corner);
 }

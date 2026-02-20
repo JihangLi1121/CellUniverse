@@ -123,7 +123,7 @@ int main(int argc, char *argv[])
         lineage.optimize(frame);
         lineage.copyCellsForward(frame + 1);
         lineage.saveImages(frame);
-        // lineage.saveCells(frame); // TODO: Fix this
+        lineage.saveCells(frame);
     }
     auto end = std::chrono::steady_clock::now();
     std::chrono::duration<double> elapsed_seconds = end - start;

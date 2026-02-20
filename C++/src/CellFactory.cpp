@@ -41,14 +41,17 @@ std::map<Path, std::vector<Spheroid>> CellFactory::createCells(const Path &init_
         majorRadius = std::stof(floatStr);
         std::getline(ss, floatStr, ',');
         minorRadius = std::stof(floatStr);
-        z -= z_offset;
         z *= z_scaling;
         // std::cout << "One new cell added!" << std::endl;
         // std::cout << "Input Major : " << majorRadius << std::endl;
         // std::cout << "Input Minor : " << minorRadius << std::endl;
         // std::cout << "Output Major : " << Spheroid::paramClass.majorRadius << std::endl;
         // std::cout << "Output Minor : " << Spheroid::paramClass.minorRadius << std::endl;
-        initialCells[filePath].push_back(Spheroid(SpheroidParams(cellName, x, y, z, majorRadius, minorRadius)));
+
+
+        initialCells[filePath].push_back(
+        Spheroid(SpheroidParams(cellName, x, y, z, majorRadius, minorRadius)));
+        
         ++line_cnt;
         continue;
     }
